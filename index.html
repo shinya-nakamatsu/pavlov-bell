@@ -1665,8 +1665,10 @@ function viewLogin(){
       <input id="spw" type="text" inputmode="numeric" placeholder="4桁の数字" value="${pre?esc(pre.pin):""}"></div>
     <label class="pvchk"><input type="checkbox" id="srem" checked>この端末に記憶する</label>
     <button class="pvbtn" data-act="login-account">ログイン</button>
-    <p class="pvnote">ログインIDとパスコードは先生から配られます。<br>わからないときは先生に聞いてください。</p>`
-  :`
+    <p class="pvnote">ログインIDとパスコードは先生から配られます。<br>わからないときは先生に聞いてください。</p>
+    ${signupOn()?`<div style="height:1px;background:var(--pv-line)"></div>
+    <button class="pvlink" data-act="login-tab" data-id="signup">はじめて使う人はこちら（新規登録）</button>`:""}`
+  :tab==="signup"?viewSignup():`
     <p style="font-size:13.5px;color:#6B7280;margin:0">教材の登録、課題の配信、テストの実施、生徒ごとの記憶度の確認ができます。</p>
     <div class="pvf"><label>講師パスコード</label>
       <input id="tpin" type="password" inputmode="numeric" placeholder="パスコード"></div>
@@ -1679,7 +1681,7 @@ function viewLogin(){
       <div class="jp">学習塾PAVLOV 暗記アプリ「パブロフのベル」</div>
     </div>
     <div class="pvtabs" role="tablist">
-      <button role="tab" aria-selected="${isS}" data-act="login-tab" data-id="student">生徒ログイン</button>
+      <button role="tab" aria-selected="${isS||tab==="signup"}" data-act="login-tab" data-id="student">生徒ログイン</button>
       <button role="tab" aria-selected="${!isS}" data-act="login-tab" data-id="teacher">講師・管理</button>
     </div>
     <div class="pvcard">${body}</div>
@@ -1691,6 +1693,41 @@ function viewLogin(){
     </div>`:""}
     <p class="pvnote" style="margin-top:22px">${Store.cloud?"クラウド同期あり ・ どの端末からでも続きから学習できます":"この端末に保存中 ・ ネットワークに接続すると同期されます"}</p>
   </div>`;
+}
+
+/* ---------- 生徒の自己登録 ---------- */
+const SU_GRADES=["小1","小2","小3","小4","小5","小6","中1","中2","中3","高1","高2","高3","その他"];
+function signupOn(){ const c=(mem.meta&&mem.meta.config)||{}; return c.signup!==false; }
+function signupCode(){ const c=(mem.meta&&mem.meta.config)||{}; return String(c.joinCode||"pavlov"); }
+function knownSchools(){ const set={}; students().forEach(x=>{ if(x.school) set[String(x.school).trim()]=1; });
+  Object.keys(schoolBook()).forEach(k=>set[k]=1); return Object.keys(set).filter(Boolean).sort(); }
+function viewSignup(){
+  const d=state.signup||{};
+  if(d.done){ const a=d.done; return `
+    <div class="stack gap10" style="text-align:center">
+      <div style="font-size:17px;font-weight:700">登録できました！</div>
+      <p style="font-size:13.5px;color:#374151;margin:0">${esc(a.name)} さん（${esc(a.room)} ・ ${esc(a.grade)}）</p>
+      <div style="background:#FFF5F5;border:1px solid #F3C4C4;border-radius:12px;padding:14px">
+        <div class="tiny" style="color:#6B7280">ログインID</div><div class="mono" style="font-size:26px;font-weight:700;letter-spacing:1px">${esc(a.loginId)}</div>
+        <div class="tiny" style="color:#6B7280;margin-top:8px">パスコード</div><div class="mono" style="font-size:26px;font-weight:700;letter-spacing:2px">${esc(a.pin)}</div>
+      </div>
+      <p class="pvnote" style="color:#C1272D;font-weight:600">この画面をスクリーンショットして保存してください。<br>別のスマホやパソコンから入るときに必要です。</p>
+      <button class="pvbtn" data-act="signup-go" data-id="${a.id}">はじめる</button>
+    </div>`; }
+  const sch=knownSchools();
+  return `
+    <p style="font-size:13.5px;color:#6B7280;margin:0">はじめて使う人は、ここで登録するとログインIDとパスコードが発行されます。<b>すでにIDを持っている人は登録しないで</b>、ログイン画面から入ってください。</p>
+    <div class="pvf"><label>名前（漢字・フルネーム）</label><input id="su_name" placeholder="例）比嘉 陽菜" value="${esc(d.name||"")}"></div>
+    <div class="pvf"><label>教室</label><select id="su_room" style="height:46px;border:1px solid #D1D5DB;border-radius:10px;padding:0 12px;font-size:16px;background:#fff">
+      <option value="">選んでください</option>${ROOMS.map(r=>`<option ${d.room===r?"selected":""}>${r}</option>`).join("")}</select></div>
+    <div class="pvf"><label>学年</label><select id="su_grade" style="height:46px;border:1px solid #D1D5DB;border-radius:10px;padding:0 12px;font-size:16px;background:#fff">
+      <option value="">選んでください</option>${SU_GRADES.map(g=>`<option ${d.grade===g?"selected":""}>${g}</option>`).join("")}</select></div>
+    <div class="pvf"><label>学校名（正式名称）</label><input id="su_school" list="su_schools" placeholder="例）小禄中学校 ／ 沖縄尚学高等学校附属中学校" value="${esc(d.school||"")}">
+      <datalist id="su_schools">${sch.map(x=>`<option value="${esc(x)}">`).join("")}</datalist>
+      <p class="pvnote" style="text-align:left">成績表の整理と、学校の教科書に合わせた単語の出題に使います。</p></div>
+    <div class="pvf"><label>登録コード（先生から聞いたもの）</label><input id="su_code" autocapitalize="off" autocorrect="off" placeholder="登録コード"></div>
+    <button class="pvbtn" data-act="signup-save">登録する</button>
+    <button class="pvlink" data-act="login-tab" data-id="student">ログイン画面にもどる</button>`;
 }
 
 /* ---------- 生徒ホーム ---------- */
@@ -2805,6 +2842,11 @@ function tabStudents(){
     ${lvStatsBlock(ss.map(x=>x.id),"英検レベル別の定着（塾全体）")}
     <div class="wraprow">${STATES.map(x=>`<span class="lvchip"><i style="background:${x.c}"></i>${x.l}<span class="tiny">（${x.d}）</span></span>`).join("")}</div>
     ${lvLegend()}
+    ${(function(){const ps=ss.filter(x=>x.pending); if(!ps.length) return "";
+      return `<div class="card stack gap8" style="border-color:#F3C4C4;background:#FFF8F8"><div class="eyebrow" style="color:#C1272D">生徒が自分で登録しました（未確認 ${ps.length} 名）</div>
+        <p class="muted">名前・教室・学年・学校が正しいか見て「確認」を押してください。間違いは「詳細」から直せます。</p>
+        <div class="wraprow">${ps.map(x=>`<span class="lvchip"><b>${esc(x.name)}</b>　${esc(x.room||"")} ${esc(x.grade||"")} ${esc(x.school||"")}　<button class="btn sm" data-act="approve" data-id="${x.id}">確認</button> <button class="btn sm ghost" data-act="detail" data-id="${x.id}">詳細</button></span>`).join("")}</div>
+        <div><button class="btn sm pri" data-act="approve-all">すべて確認済みにする</button></div></div>`;})()}
     <div class="row"><h2 style="font-size:17px">生徒ごとの記憶度</h2><div class="spacer"></div>
       <button class="btn sm" data-act="accounts">ログイン情報の一覧</button>
       <button class="btn sm" data-act="add-student">生徒を追加</button></div>
@@ -2812,7 +2854,7 @@ function tabStudents(){
       <th>生徒</th><th>教室</th>${bs.length?bs.map(b=>`<th>${esc(b.title)}</th>`).join(""):"<th>教材</th>"}<th>記憶レベル内訳</th><th>最終学習</th><th>ID / パスコード</th><th></th></tr></thead>
       <tbody>${ss.length?ss.map(s=>{
         let last=0; bs.forEach(b=>{const p=getProg(s.id,b.id); if(p.updatedAt>last)last=p.updatedAt;});
-        return `<tr><td><b>${esc(s.name)}</b> <span class="tiny">${esc(s.grade||"")}</span></td>
+        return `<tr><td><b>${esc(s.name)}</b> <span class="tiny">${esc(s.grade||"")}</span>${s.pending?` <span class="gnew">新規</span>`:""}</td>
         <td class="tiny">${esc(s.room||"")}</td>
         ${bs.length?bs.map(b=>{const r=bookMemory(s.id,b.id);const p=getProg(s.id,b.id);
           const has=Object.keys(p.items||{}).length;
@@ -3051,6 +3093,12 @@ function tabSettings(){
         if(!d.connected) return `<p class="tiny">未接続です。ドライブの持ち主（macchin725@gmail.com）で「接続する」を押し、Google の許可画面で許可してください（1回だけ）。</p><div class="row gap8"><button class="btn sm pri" data-gact="drive-auth">Google ドライブに接続する</button><button class="btn sm" data-gact="drive-status">再確認</button></div>`;
         return `<p class="tiny ok">接続済み：${esc(d.email||"")}</p><div class="row gap8"><button class="btn sm" data-gact="drive-auth">接続し直す</button><button class="btn sm ghost" data-gact="drive-status">再確認</button></div>`;})()}
     </div>
+    <div class="card stack gap10"><div class="eyebrow">生徒の自己登録</div>
+      <p class="muted">生徒がログイン画面の「はじめて使う人はこちら」から、名前・教室・学年・学校を自分で入力して登録できます。いたずら防止のため「登録コード」が必要です。生徒には教室で口頭で伝えてください。</p>
+      <p class="tiny">いまの状態：<b>${signupOn()?"受付中":"停止中"}</b>　登録コード：<b class="mono">${esc(signupCode())}</b></p>
+      <div class="row"><input id="joincode" autocapitalize="off" placeholder="新しい登録コード（4文字以上）" style="max-width:240px">
+        <button class="btn" data-act="setjoin">変更</button>
+        <button class="btn ghost" data-act="signup-toggle">${signupOn()?"受付を止める":"受付を再開する"}</button></div></div>
     <div class="card stack gap10"><div class="eyebrow">講師パスコード</div>
       <div class="row"><input id="newpin" inputmode="numeric" placeholder="新しいパスコード（4桁以上）" style="max-width:240px">
         <button class="btn" data-act="setpin">変更</button></div></div>
@@ -3887,6 +3935,48 @@ document.addEventListener("click",async e=>{
     case "login-tab": state.loginTab=id; render(); break;
     case "login-me": state.student=Object.assign({id},mem.students[id]); state.view="student"; render(); break;
     case "forget-me": rememberMe(""); render(); break;
+    case "signup-save":{
+      const g=k=>(($(k)||{}).value||"").trim();
+      const d={name:g("#su_name"),room:g("#su_room"),grade:g("#su_grade"),school:g("#su_school")};
+      state.signup=d;
+      if(!signupOn()){toast("いまは新規登録を受け付けていません。先生に聞いてください");break;}
+      if(!d.name){toast("名前を入力してください");break;}
+      if(!d.room){toast("教室を選んでください");break;}
+      if(!d.grade){toast("学年を選んでください");break;}
+      if(!d.school){toast("学校名を入力してください");break;}
+      if(g("#su_code").toLowerCase()!==signupCode().toLowerCase()){toast("登録コードが違います。先生に確認してください");break;}
+      const nn=d.name.replace(/[\s　]+/g,"");
+      const dup=students().find(x=>String(x.name||"").replace(/[\s　]+/g,"")===nn&&x.room===d.room);
+      if(dup){ toast("同じ名前の人がすでに "+d.room+" に登録されています。IDがわからないときは先生に聞いてください"); break; }
+      const li=newLoginId(), pw=newPin();
+      const rec={name:d.name,room:d.room,grade:d.grade,school:d.school,dist:"",loginId:li,pin:pw,
+        self:true,pending:true,createdAt:Date.now()};
+      if(/^高/.test(d.grade)) rec.dist="none";
+      const sid=uid("st_");
+      await Store.put("students",sid,rec);
+      await learnSchool(d.school,districtOf(rec));
+      state.signup={done:Object.assign({id:sid},rec)}; render(); break;}
+    case "signup-go":{
+      const acc=mem.students[id]?Object.assign({id},mem.students[id]):null;
+      if(!acc){toast("もう一度ログインしてください");state.signup=null;state.loginTab="student";render();break;}
+      rememberMe(id); state.signup=null; state.loginTab="student";
+      state.student=acc; state.view="student"; render(); break;}
+    case "approve":{
+      const st=mem.students[id]; if(!st) break;
+      const r2=Object.assign({},st); delete r2.pending;
+      await Store.put("students",id,r2); toast("確認済みにしました"); render(); break;}
+    case "approve-all":{
+      const ps=students().filter(x=>x.pending);
+      for(const x of ps){ const r2=Object.assign({},mem.students[x.id]); delete r2.pending; await Store.put("students",x.id,r2); }
+      toast(ps.length+"名を確認済みにしました"); render(); break;}
+    case "signup-toggle":{
+      const c=Object.assign({},(mem.meta&&mem.meta.config)||{});
+      c.signup=!signupOn(); await Store.put("meta","config",c); render(); break;}
+    case "setjoin":{
+      const v=(($("#joincode")||{}).value||"").trim();
+      if(v.length<4){toast("4文字以上にしてください");break;}
+      await Store.put("meta","config",Object.assign({},(mem.meta&&mem.meta.config)||{},{joinCode:v}));
+      toast("登録コードを変更しました"); render(); break;}
     case "login-teacher":{
       const pin=(mem.meta.config&&mem.meta.config.pin)||"1234";
       const v=($("#tpin")||{}).value||"";
@@ -4308,7 +4398,7 @@ function startPolling(){
 }
 
 /* ---------- 自動更新：公開中の版（version.json）と違えば読み込み直す ---------- */
-const APP_VER="2026-12-20a";
+const APP_VER="2026-12-20b";
 let verBusy=false;
 function verReload(v){
   try{ if(sessionStorage.getItem("verTried")===v){ verBar(v); return; } sessionStorage.setItem("verTried",v); }catch(e){}
