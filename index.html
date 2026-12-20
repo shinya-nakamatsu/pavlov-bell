@@ -3043,6 +3043,14 @@ function tabSettings(){
         <div class="tiny">この数だけ読んでから、その分をまとめてテストします</div></div>
         <div class="wraprow">${[5,6,7,8].map(n=>`<button class="btn sm ${batchSize()===n?"pri":""}" data-act="setbatch" data-n="${n}">${n}</button>`).join("")}</div></div>
       <p class="tiny">この設定は全員に反映されます。</p></div>
+    <div class="card stack gap10"><div class="eyebrow">成績の写真の保存先（Google ドライブ）</div>
+      <p class="muted">生徒がアップした個票・通知表の写真は、Google ドライブ「PAVLOV 成績データ」に保存されます。数字はこのアプリのデータベースに入ります。</p>
+      ${(function(){const d=state.driveStatus; if(!d) return `<div><button class="btn sm" data-gact="drive-status">接続状況を確認</button></div>`;
+        if(d.error) return `<p class="tiny ng">中継サーバー（bell-drive）に接続できません（${esc(String(d.error))}）。</p><div><button class="btn sm" data-gact="drive-status">再確認</button></div>`;
+        if(!d.configured) return `<p class="tiny ng">Supabase の Secrets に GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET が未設定です。</p><div><button class="btn sm" data-gact="drive-status">再確認</button></div>`;
+        if(!d.connected) return `<p class="tiny">未接続です。ドライブの持ち主（macchin725@gmail.com）で「接続する」を押し、Google の許可画面で許可してください（1回だけ）。</p><div class="row gap8"><button class="btn sm pri" data-gact="drive-auth">Google ドライブに接続する</button><button class="btn sm" data-gact="drive-status">再確認</button></div>`;
+        return `<p class="tiny ok">接続済み：${esc(d.email||"")}</p><div class="row gap8"><button class="btn sm" data-gact="drive-auth">接続し直す</button><button class="btn sm ghost" data-gact="drive-status">再確認</button></div>`;})()}
+    </div>
     <div class="card stack gap10"><div class="eyebrow">講師パスコード</div>
       <div class="row"><input id="newpin" inputmode="numeric" placeholder="新しいパスコード（4桁以上）" style="max-width:240px">
         <button class="btn" data-act="setpin">変更</button></div></div>
@@ -3420,6 +3428,31 @@ function parseRows(txt){
    - 保存先：docs の coll="grades"（成績）, "notes"（面談メモ）, "studylog"（日別の学習量）
    ========================================================= */
 const GRADE_FN=SB_URL+"/functions/v1/bell-grade";
+const DRIVE_FN=SB_URL+"/functions/v1/bell-drive";
+function gAuth(role){ return role==="student"&&state.student?{role:"student",sid:state.student.id,spin:String(state.student.pin||"")}:{pin:state.tpin||((mem.meta.config&&mem.meta.config.pin)||"")}; }
+// 写真を Google ドライブへ（失敗しても成績の保存は妨げない）
+async function gUploadPhotos(role,sid,gid,rec,imgs){
+  if(!imgs||!imgs.length) return;
+  const s=mem.students[sid]||{};
+  try{
+    const r=await fetch(DRIVE_FN,{method:"POST",headers:{"Content-Type":"application/json",apikey:SB_KEY,Authorization:"Bearer "+SB_KEY},
+      body:JSON.stringify(Object.assign(gAuth(role),{op:"upload",kind:rec.kind,meta:{sid,date:rec.date,title:rec.title,school:s.school||"",grade:rec.grade||s.grade||""},images:imgs.map(m=>({media_type:m.media_type,data:m.data}))}))});
+    let j=null; try{ j=await r.json(); }catch(_){}
+    if(r.ok&&j&&j.files){ const cur=mem.grades&&mem.grades[gid]; if(cur){ const o=Object.assign({},cur,{files:(cur.files||[]).concat(j.files)}); await Store.put("grades",gid,o); if(state.view==="teacher") render(); } return true; }
+    if(j&&j.error==="not_connected") console.warn("ドライブ未接続：写真は保存されませんでした"); else console.warn("drive upload",r.status,j);
+  }catch(e){ console.warn("drive upload",e); }
+  return false;
+}
+// ドライブの写真を開く（中継サーバー経由。URLは出さない）
+async function gOpenPhoto(role,fid,gid){
+  try{
+    const r=await fetch(DRIVE_FN,{method:"POST",headers:{"Content-Type":"application/json",apikey:SB_KEY,Authorization:"Bearer "+SB_KEY},body:JSON.stringify(Object.assign(gAuth(role),{op:"get",id:fid,gid}))});
+    if(!r.ok){ toast("写真を取得できませんでした（"+r.status+"）"); return; }
+    const b=await r.blob(); const u=URL.createObjectURL(b);
+    openModal(`<div class="stack gap10"><img src="${u}" style="max-width:100%;max-height:75vh;display:block;margin:0 auto;border:1px solid var(--line)"><div class="row"><div class="spacer"></div><a class="btn ghost" href="${u}" download="photo.jpg">保存</a><button class="btn pri" data-act="close">閉じる</button></div></div>`);
+  }catch(e){ toast("写真を取得できませんでした"); }
+}
+function gPhotoChips(g,role){ const fs=Array.isArray(g.files)?g.files:[]; if(!fs.length) return ""; return fs.map((f,i)=>`<button class="btn sm ghost" data-gact="photo-open" data-fid="${esc(f.id)}" data-gid="${g.id}" data-role="${role}">📷 ${i+1}</button>`).join(""); }
 const GKINDS=[["regular","定期テスト","中間・期末・学年末の個票"],["mock","模試","偏差値・志望校判定"],["report","通知表","9教科の評定（内申）"],["eiken","英検・小テスト","級・合否・スコア"]];
 const GKNAME={regular:"定期テスト",mock:"模試",report:"通知表",eiken:"英検・小テスト"};
 const SUBJ5=["国語","数学","英語","理科","社会"];
@@ -3574,8 +3607,11 @@ async function gSave(){
   const sid=G.role==="student"?state.student.id:G.sid;
   const rec=Object.assign(R,{sid,by:G.role==="student"?"student":"teacher",photo:!!G.fromPhoto,createdAt:Date.now(),checked:G.role!=="student"});
   const id=G.editId||uid("gr_"); if(G.editId&&mem.grades&&mem.grades[id]) rec.createdAt=mem.grades[id].createdAt||rec.createdAt;
+  if(G.editId&&mem.grades&&mem.grades[id]&&mem.grades[id].files) rec.files=mem.grades[id].files;
   await Store.put("grades",id,rec);
+  const upImgs=G.imgs.slice(), upRole=G.role;
   G.step="done"; G.savedTitle=rec.title; G.imgs=[]; G.fromPhoto=false; G.editId=null; openModal(mdGrade());
+  if(upImgs.length) gUploadPhotos(upRole,sid,id,rec,upImgs);
 }
 
 /* ---------- 生徒ホームに出す成績カード ---------- */
@@ -3588,7 +3624,7 @@ function studentGradesBlock(s){
       <button class="btn pri" data-gact="open-st">登録</button></div>
     ${gs.length?`<div class="stack gap10"><div class="eyebrow">最近の成績</div><div class="card" style="padding:0">
       ${gs.map(g=>`<div class="listrow"><div class="grow"><b>${esc(g.title)}</b><span class="tiny">${GKNAME[g.kind]||""} ・ ${fmtYM(g.date)}${g.photo?" ・ 📷":""}</span></div>${gSummaryChip(g)}
-        <button class="btn sm ghost" data-gact="edit" data-id="${g.id}">直す</button></div>`).join("")}</div></div>`:""}`;
+        ${gPhotoChips(g,"student")}<button class="btn sm ghost" data-gact="edit" data-id="${g.id}">直す</button></div>`).join("")}</div></div>`:""}`;
 }
 function gSummaryChip(g){
   if(g.kind==="regular"){ const t=gTotal(g); return t?`<span class="heat" style="${heatStyle(Math.min(1,t.t/(t.n*100)))}">${t.t}<small style="font-size:11px"> / ${t.n*100}</small></span>`:`<span class="tiny">—</span>`; }
@@ -3668,7 +3704,7 @@ function gTable(gs){
     ${gs.slice().reverse().map(g=>`<tr class="${g.checked?"":"gnew"}"><td class="tiny mono">${esc(g.date||"")}</td><td class="tiny">${GKNAME[g.kind]||""}${g.photo?" 📷":""}</td><td><b>${esc(g.title)}</b>${g.memo?`<br><span class="tiny">${esc(g.memo)}</span>`:""}</td>
       ${SUBJ5.map(k=>{ const v=g.subjects&&g.subjects[k]; if(g.kind==="regular") return `<td class="mono">${v&&v.score!==""&&v.score!=null?v.score:"—"}${v&&v.avg!==""&&v.avg!=null?`<span class="tiny"> (${v.avg})</span>`:""}</td>`; if(g.kind==="mock") return `<td class="mono">${v&&v.dev!==""&&v.dev!=null?v.dev:"—"}</td>`; if(g.kind==="report") return `<td class="mono">${v&&v.val!==""&&v.val!=null?v.val:"—"}</td>`; return `<td class="tiny">—</td>`; }).join("")}
       <td>${gSummaryChip(g)}${g.kind==="regular"&&g.rank!==""&&g.rank!=null?`<span class="tiny"> ${g.rank}位${g.rankOf?"/"+g.rankOf:""}</span>`:""}${g.kind==="mock"&&g.judge?`<span class="tiny"> ${esc(g.judge)}</span>`:""}</td>
-      <td style="white-space:nowrap"><button class="btn sm ghost" data-gact="t-edit" data-id="${g.id}">直す</button><button class="btn sm ghost danger" data-gact="t-del" data-id="${g.id}">削除</button></td></tr>`).join("")}
+      <td style="white-space:nowrap">${gPhotoChips(g,"teacher")}<button class="btn sm ghost" data-gact="t-edit" data-id="${g.id}">直す</button><button class="btn sm ghost danger" data-gact="t-del" data-id="${g.id}">削除</button></td></tr>`).join("")}
     </tbody></table></div>
     <p class="tiny">定期テストの ( ) は学年平均。色の薄い行は生徒がアップしてまだ先生が確認していないものです。</p>`;
 }
@@ -3816,6 +3852,9 @@ document.addEventListener("click",async e=>{
     case "note-save":{ const el=document.getElementById("gnote"); const v=el?el.value.trim():""; if(!v){ toast("メモが空です"); break; } await Store.put("notes",uid("nt_"),{sid:id,at:Date.now(),text:v}); toast("保存しました"); render(); break; }
     case "note-del":{ if(!confirm("このメモを削除しますか？")) break; await Store.del("notes",id); render(); break; }
     case "print": gPrint(id); break;
+    case "photo-open": await gOpenPhoto(t.dataset.role,t.dataset.fid,t.dataset.gid); break;
+    case "drive-status":{ t.disabled=true; try{ const r=await fetch(DRIVE_FN+"?op=status&pin="+encodeURIComponent(state.tpin||((mem.meta.config&&mem.meta.config.pin)||""))); const j=await r.json(); state.driveStatus=j; }catch(_){ state.driveStatus={error:"unreachable"}; } render(); break; }
+    case "drive-auth": window.open(DRIVE_FN+"?op=auth&pin="+encodeURIComponent(state.tpin||((mem.meta.config&&mem.meta.config.pin)||"")),"_blank"); break;
     case "copy":{ const txt=gTextFor(id); try{ await navigator.clipboard.writeText(txt); toast("コピーしました。社員用Claudeに貼り付けてください"); }catch(_){ prompt("コピーしてください",txt); } break; }
   }
   }catch(err){ showErr(err&&(err.stack||err.message)||err); }
@@ -4269,7 +4308,7 @@ function startPolling(){
 }
 
 /* ---------- 自動更新：公開中の版（version.json）と違えば読み込み直す ---------- */
-const APP_VER="2026-12-18a";
+const APP_VER="2026-12-20a";
 let verBusy=false;
 function verReload(v){
   try{ if(sessionStorage.getItem("verTried")===v){ verBar(v); return; } sessionStorage.setItem("verTried",v); }catch(e){}
