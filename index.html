@@ -405,6 +405,10 @@ tbody tr:hover td{background:var(--surface2)}
 .lvrow .n{font:600 12.5px/1.6 var(--mono);color:var(--ink2);text-align:right;font-variant-numeric:tabular-nums}
 select.lvsel{padding:4px 6px;font-size:12.5px;width:auto;min-width:78px}
 .ok{color:var(--good)}.ng{color:var(--crit)}
+.gnew{background:var(--accent-soft)}tr.gnew td{background:var(--accent-soft)}
+.gtbl input{width:100%;box-sizing:border-box;padding:7px 8px;border:1px solid var(--line2);background:var(--surface);color:var(--ink);font:inherit}
+.gtbl td,.gtbl th{padding:5px 6px}.gtbl td:first-child{white-space:nowrap}
+@media print{.topbar,.tabs,.btn{display:none!important}}
 .bellring{animation:ring .9s ease-in-out}
 @keyframes ring{0%,100%{transform:rotate(0)}15%{transform:rotate(13deg)}30%{transform:rotate(-11deg)}
   45%{transform:rotate(8deg)}60%{transform:rotate(-6deg)}75%{transform:rotate(3deg)}}
@@ -875,9 +879,9 @@ const LS="pavlov-bell-v3";
 const SB_URL="https://cvgakqwslrrpwqzyqelq.supabase.co";
 const SB_KEY="sb_publishable_KXFU7SJfJcjmG2BKDV542w_RRPjOPpD";
 const SB_H={"apikey":SB_KEY,"Authorization":"Bearer "+SB_KEY,"Content-Type":"application/json"};
-const COLLS=["books","students","assignments","progress","meta","interviews","tests","results","live"];
+const COLLS=["books","students","assignments","progress","meta","interviews","tests","results","live","grades","notes","studylog"];
 let SAMPLE=null;
-const mem={books:{},students:{},assignments:{},progress:{},meta:{},interviews:{},tests:{},results:{},live:{}};
+const mem={books:{},students:{},assignments:{},progress:{},meta:{},interviews:{},tests:{},results:{},live:{},grades:{},notes:{},studylog:{}};
 function loadLocal(){ try{const r=localStorage.getItem(LS); if(r)Object.assign(mem,JSON.parse(r));}catch(e){} }
 function saveLocal(){ try{localStorage.setItem(LS,JSON.stringify(mem));}catch(e){} }
 let sbFails=0;
@@ -1773,6 +1777,7 @@ function viewStudent(){
       <button class="btn pri big" data-act="iv-open">面接練習をはじめる</button>
     </div>`:""}
 
+    ${studentGradesBlock(s)}
     <div class="card row gap12" style="align-items:center">
       <div style="font-size:30px;line-height:1">📷</div>
       <div class="stack gap6" style="flex:1;min-width:0"><b style="font-size:15.5px">写真で単語帳を作る</b>
@@ -2061,6 +2066,7 @@ function answerQ(correct){
   if(qm==="listen"||qm==="dictation"){ p.items[iid].lok=(p.items[iid].lok||0)+(correct?1:0); p.items[iid].lng=(p.items[iid].lng||0)+(correct?0:1); }
   p.updatedAt=Date.now();
   mem.progress=mem.progress||{}; mem.progress[k]=p; saveLocal();
+  try{ logStudy(sid,correct); }catch(_){}
   S.pending++;
   S.asked++;
   if(correct){S.correct++;} else {S.wrong++;}
@@ -2069,13 +2075,14 @@ function answerQ(correct){
   if(correct) dingCorrect(); else buzzWrong();
   S.fb={correct,it:S.q.it,mode:S.q.mode,typed:S.typed||"",target:S.q.target||"",answerWords:S.q.answerWords||null};
   S.typed="";
-  if(S.pending>=8){ Store.put("progress",k,p); S.pending=0; }
+  if(S.pending>=8){ Store.put("progress",k,p); S.pending=0; try{ flushStudy(); }catch(_){} }
   render();
   if(correct) setTimeout(()=>{ if(state.session&&state.session.fb){ nextQ(); render(); } },820);
 }
 function finishSession(){
   const S=state.session, sid=state.student.id, k=sid+"__"+S.bookId;
   if(mem.progress&&mem.progress[k]) Store.put("progress",k,mem.progress[k]);
+  try{ flushStudy(); }catch(_){}
   S.done=true; S.after=bookMemory(sid,S.bookId).m;
 }
 
@@ -2768,12 +2775,12 @@ function viewInterview(){
    講師モード
    ========================================================= */
 function viewTeacher(){
-  const tabs=[["students","生徒"],["books","教材"],["tests","テスト"],["assign","課題"],["settings","設定"]];
+  const tabs=[["students","生徒"],["grades","成績"],["books","教材"],["tests","テスト"],["assign","課題"],["settings","設定"]];
   return `<div class="wrap wide stack gap20">
     <div class="row" style="flex-wrap:wrap"><div class="tabs" role="tablist">
       ${tabs.map(t=>`<button class="tab" role="tab" aria-selected="${state.teacherTab===t[0]}" data-act="tab" data-id="${t[0]}">${t[1]}</button>`).join("")}
     </div></div>
-    ${state.teacherTab==="students"?tabStudents():state.teacherTab==="books"?tabBooks():
+    ${state.teacherTab==="students"?tabStudents():state.teacherTab==="grades"?tabGrades():state.teacherTab==="books"?tabBooks():
       state.teacherTab==="tests"?tabTests():state.teacherTab==="assign"?tabAssign():tabSettings()}
   </div>`;
 }
@@ -2854,6 +2861,7 @@ function studentDetail(sid){
         :`<span class="tiny">おまかせ（学校・学年に合わせて自動）</span>`}
       <div class="spacer"></div>
       <button class="btn sm" data-act="only-open" data-id="${sid}">選ぶ</button></div>
+    ${teacherGradeBlock(sid)}
     <div class="card donutwrap">${donut(stateCounts(sid),210)}${stateLegend(stateCounts(sid),false)}</div>
     ${(function(){
       const iv=Object.values(mem.interviews||{}).filter(x=>x.sid===sid).sort((a,b)=>b.at-a.at).slice(0,6);
@@ -3404,6 +3412,424 @@ function parseRows(txt){
   }).filter(r=>r.q&&r.a).map((r,i)=>({id:"i"+i+"_"+r.q.replace(/[^a-zA-Z0-9]/g,"").slice(0,16),q:r.q,a:r.a,ex:r.ex,lv:r.lv||guessLevel(r.q)}));
 }
 
+
+/* =========================================================
+   成績アップロード＆面談ツール（2026-12-18）
+   - 生徒：個票を撮影 → AI読み取り → 確認 → 保存（手入力も可）
+   - 講師：成績推移グラフ／ベルの学習量／面談メモ／AI面談トークメモ／印刷用面談シート
+   - 保存先：docs の coll="grades"（成績）, "notes"（面談メモ）, "studylog"（日別の学習量）
+   ========================================================= */
+const GRADE_FN=SB_URL+"/functions/v1/bell-grade";
+const GKINDS=[["regular","定期テスト","中間・期末・学年末の個票"],["mock","模試","偏差値・志望校判定"],["report","通知表","9教科の評定（内申）"],["eiken","英検・小テスト","級・合否・スコア"]];
+const GKNAME={regular:"定期テスト",mock:"模試",report:"通知表",eiken:"英検・小テスト"};
+const SUBJ5=["国語","数学","英語","理科","社会"];
+const SUBJ9=["国語","社会","数学","理科","音楽","美術","保健体育","技術・家庭","英語"];
+const SUBJ_COL={"国語":"#C30D23","数学":"#1F5FBF","英語":"#C4841B","理科":"#2C9265","社会":"#6B4FBB"};
+const SUBJ_MARK={"国語":"circle","数学":"square","英語":"diamond","理科":"triangle","社会":"circle"};
+function gradesOf(sid){ return Object.entries(mem.grades||{}).map(([id,g])=>Object.assign({id},g)).filter(g=>g.sid===sid&&!g.deleted).sort((a,b)=>String(a.date).localeCompare(String(b.date))||(a.createdAt||0)-(b.createdAt||0)); }
+function notesOf(sid){ return Object.entries(mem.notes||{}).map(([id,n])=>Object.assign({id},n)).filter(n=>n.sid===sid).sort((a,b)=>(b.at||0)-(a.at||0)); }
+function todayStr(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+function fmtD(s){ if(!s) return ""; const m=String(s).match(/^(\d{4})-(\d{2})-(\d{2})/); return m?(+m[2])+"/"+(+m[3]):String(s); }
+function fmtYM(s){ const m=String(s||"").match(/^(\d{4})-(\d{2})/); return m?m[1]+"年"+(+m[2])+"月":""; }
+
+/* ---------- 学習量の記録（日別） ---------- */
+function logStudy(sid,correct){
+  const d=todayStr(), k=sid+"__"+d;
+  mem.studylog=mem.studylog||{};
+  const r=mem.studylog[k]||{sid,d,n:0,ok:0};
+  r.n++; if(correct) r.ok++; r.at=Date.now();
+  mem.studylog[k]=r; state.slDirty=k;
+}
+function flushStudy(){ const k=state.slDirty; if(k&&mem.studylog&&mem.studylog[k]) Store.put("studylog",k,mem.studylog[k]); state.slDirty=null; }
+function studyStats(sid,days){
+  const now=Date.now(), from=now-days*DAY; let n=0, dset={}, ok=0;
+  Object.values(mem.studylog||{}).forEach(r=>{ if(r.sid!==sid) return; const t=new Date(r.d+"T12:00:00").getTime(); if(t<from) return; n+=r.n||0; ok+=r.ok||0; dset[r.d]=1; });
+  return {answers:n,days:Object.keys(dset).length,ok};
+}
+function studyMonthly(sid,months){
+  const out=[], now=new Date();
+  for(let i=months-1;i>=0;i--){ const d=new Date(now.getFullYear(),now.getMonth()-i,1); const ym=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+    let n=0, days=0; Object.values(mem.studylog||{}).forEach(r=>{ if(r.sid===sid&&String(r.d).slice(0,7)===ym){ n+=r.n||0; days++; } });
+    out.push({ym,n,days}); }
+  return out;
+}
+
+/* ---------- 生徒：成績の登録 ---------- */
+function gNew(role){ return {role:role||"student",step:"kind",kind:"regular",imgs:[],busy:false,msg:"",rec:null}; }
+function gBlank(kind,s){
+  const r={kind,date:todayStr(),grade:(s&&s.grade)||"",title:"",memo:"",subjects:{}};
+  if(kind==="regular"){ r.title="2学期 期末テスト"; SUBJ5.forEach(k=>r.subjects[k]={score:"",avg:"",rank:""}); r.rankOf=""; }
+  else if(kind==="mock"){ r.title="模試"; SUBJ5.forEach(k=>r.subjects[k]={score:"",dev:""}); r.dev3=""; r.dev5=""; r.judge=""; }
+  else if(kind==="report"){ r.title="2学期 通知表"; SUBJ9.forEach(k=>r.subjects[k]={val:""}); }
+  else { r.title="英検"; r.level=""; r.result=""; r.score=""; r.max=""; }
+  return r;
+}
+function gSync(){ const G=state.g; if(!G||!G.rec) return; const R=G.rec;
+  document.querySelectorAll("[data-gf]").forEach(el=>{ const p=el.dataset.gf.split("."); let o=R; for(let i=0;i<p.length-1;i++){ o[p[i]]=o[p[i]]||{}; o=o[p[i]]; } o[p[p.length-1]]=el.value; });
+}
+function gErr(j,status){
+  const e=j&&j.error;
+  if(e==="bad_student") return "ログイン情報が確認できませんでした。一度ログアウトして、ログインし直してください。";
+  if(e==="bad_pin") return "講師パスコードが確認できませんでした。";
+  if(e==="student_limit"||e==="daily_limit") return "今日はもう写真を使えません（1日"+(j.limit||"")+"枚まで）。明日また使えます。";
+  if(e==="no_api_key") return "AIの設定（APIキー）がまだ済んでいません。先生に連絡してください。";
+  if(e==="too_large") return "写真が大きすぎます。枚数を減らしてください。";
+  if(e==="anthropic") return "AIの呼び出しに失敗しました（"+esc(String(j.status||""))+"）。少しおいて再度お試しください。";
+  if(status===404) return "AIの中継サーバー（bell-grade）がまだ設置されていません。手入力なら今すぐ使えます。";
+  return "読み取りに失敗しました（"+esc(String(e||status||""))+"）。";
+}
+function mdGrade(){
+  const G=state.g||(state.g=gNew("student")); const ST=G.role==="student";
+  const s=ST?state.student:(mem.students[G.sid]||{});
+  if(G.step==="kind"){
+    return `<div class="stack gap14"><h3>📊 成績を登録する</h3>
+    <p class="muted">${ST?"テストの<b>個票</b>や<b>通知表</b>を撮ると、AIが点数を読み取ります。先生が面談のときに一緒に見ます。":esc(s.name||"")+" さんの成績を登録します。"}</p>
+    <div class="pickgrid">${GKINDS.map(k=>`<button class="pick" data-gact="kind" data-k="${k[0]}" style="${G.kind===k[0]?"border-color:var(--accent);background:var(--accent-soft)":""}"><b>${k[1]}</b><span>${k[2]}</span></button>`).join("")}</div>
+    <div class="row gap8"><button class="btn ghost" data-act="close">キャンセル</button><div class="spacer"></div>
+      <button class="btn" data-gact="manual">手で入力する</button>
+      <button class="btn pri" data-gact="photo">📷 写真で読み取る</button></div></div>`;
+  }
+  if(G.step==="photo"){
+    return `<div class="stack gap14"><h3>📷 ${GKNAME[G.kind]}を撮る</h3>
+    <p class="muted">点数・平均点・順位が写っている部分を、<b>明るく・まっすぐ</b>撮ってください（1回2枚まで）。</p>
+    <div class="phthumbs">${G.imgs.map((m,i)=>`<div class="th" style="background-image:url(${m.url})"><button data-gact="delimg" data-i="${i}" aria-label="削除">✕</button></div>`).join("")}
+      ${G.imgs.length<2?`<label class="phpick"><b>＋</b>${G.imgs.length?"追加":"撮影・選択"}<input id="gfile" type="file" accept="image/*" multiple></label>`:""}</div>
+    ${G.busy?`<div class="phwait"><i></i>読み取り中… 10〜30秒ほどかかります</div>`:""}
+    ${G.msg?`<div class="tiny">${G.msg}</div>`:""}
+    <div class="row gap8"><button class="btn ghost" data-gact="back-kind">← 戻る</button><div class="spacer"></div>
+      <button class="btn" data-gact="manual">手で入力する</button>
+      <button class="btn pri" data-gact="run" ${G.imgs.length&&!G.busy?"":"disabled"}>読み取る</button></div></div>`;
+  }
+  if(G.step==="done"){
+    return `<div class="stack gap14"><h3>保存しました</h3>
+    <p class="muted"><b>${esc(G.savedTitle)}</b> を記録しました。${ST?"先生も見ることができます。":""}</p>
+    <div class="row gap8"><button class="btn ghost" data-gact="again">続けて登録する</button><div class="spacer"></div><button class="btn pri" data-act="close">閉じる</button></div></div>`;
+  }
+  // step === "review"
+  const R=G.rec; const f=(path,val,ph,type)=>`<input data-gf="${path}" value="${esc(val==null?"":val)}" placeholder="${ph||""}" ${type==="num"?'inputmode="decimal"':""} style="${type==="num"?"max-width:88px;text-align:right":""}">`;
+  let body="";
+  if(R.kind==="regular"){
+    body=`<div class="tablewrap"><table class="gtbl"><thead><tr><th>教科</th><th>点数</th><th>平均点</th><th>順位</th></tr></thead><tbody>
+      ${SUBJ5.map(k=>`<tr><td><b>${k}</b></td><td>${f("subjects."+k+".score",R.subjects[k]&&R.subjects[k].score,"—","num")}</td><td>${f("subjects."+k+".avg",R.subjects[k]&&R.subjects[k].avg,"—","num")}</td><td>${f("subjects."+k+".rank",R.subjects[k]&&R.subjects[k].rank,"—","num")}</td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="row gap8"><div class="field" style="flex:1"><label>5教科 順位</label>${f("rank",R.rank,"例）12","num")}</div><div class="field" style="flex:1"><label>学年の人数</label>${f("rankOf",R.rankOf,"例）180","num")}</div></div>`;
+  }else if(R.kind==="mock"){
+    body=`<div class="tablewrap"><table class="gtbl"><thead><tr><th>教科</th><th>点数</th><th>偏差値</th></tr></thead><tbody>
+      ${SUBJ5.map(k=>`<tr><td><b>${k}</b></td><td>${f("subjects."+k+".score",R.subjects[k]&&R.subjects[k].score,"—","num")}</td><td>${f("subjects."+k+".dev",R.subjects[k]&&R.subjects[k].dev,"—","num")}</td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="row gap8"><div class="field" style="flex:1"><label>3教科 偏差値</label>${f("dev3",R.dev3,"—","num")}</div><div class="field" style="flex:1"><label>5教科 偏差値</label>${f("dev5",R.dev5,"—","num")}</div></div>
+      <div class="field"><label>志望校判定（任意）</label>${f("judge",R.judge,"例）開邦高校 B判定")}</div>`;
+  }else if(R.kind==="report"){
+    body=`<div class="tablewrap"><table class="gtbl"><thead><tr><th>教科</th><th>評定</th><th>教科</th><th>評定</th></tr></thead><tbody>
+      ${[0,1,2,3,4].map(i=>{const a=SUBJ9[i*2],b=SUBJ9[i*2+1];return `<tr><td><b>${a}</b></td><td>${f("subjects."+a+".val",R.subjects[a]&&R.subjects[a].val,"1〜5","num")}</td><td>${b?"<b>"+b+"</b>":""}</td><td>${b?f("subjects."+b+".val",R.subjects[b]&&R.subjects[b].val,"1〜5","num"):""}</td></tr>`;}).join("")}
+      </tbody></table></div>`;
+  }else{
+    body=`<div class="row gap8"><div class="field" style="flex:1"><label>級・テスト名</label>${f("level",R.level,"例）英検3級 一次")}</div>
+      <div class="field" style="flex:1"><label>結果</label><select data-gf="result"><option value="" ${!R.result?"selected":""}>—</option><option value="合格" ${R.result==="合格"?"selected":""}>合格</option><option value="不合格" ${R.result==="不合格"?"selected":""}>不合格</option></select></div></div>
+      <div class="row gap8"><div class="field" style="flex:1"><label>スコア・点数</label>${f("score",R.score,"例）1420 / 85","num")}</div><div class="field" style="flex:1"><label>満点（任意）</label>${f("max",R.max,"例）100","num")}</div></div>`;
+  }
+  return `<div class="stack gap14"><h3>${G.fromPhoto?"読み取り結果を確認":GKNAME[R.kind]+"を入力"}</h3>
+    ${G.fromPhoto?`<p class="muted">AIが読み取った数字です。<b>まちがいは直接書き直して</b>から保存してください。</p>`:""}
+    <div class="row gap8"><div class="field" style="flex:2"><label>テスト名</label>${f("title",R.title,"例）2学期 期末テスト")}</div>
+      <div class="field" style="flex:1"><label>実施日</label><input data-gf="date" type="date" value="${esc(R.date||"")}"></div>
+      <div class="field" style="flex:1"><label>学年</label>${f("grade",R.grade,"中2")}</div></div>
+    ${body}
+    <div class="field"><label>メモ（任意）</label>${f("memo",R.memo,"例）数学は図形で落とした")}</div>
+    ${G.msg?`<div class="tiny">${G.msg}</div>`:""}
+    <div class="row gap8"><button class="btn ghost" data-gact="back-kind">← 最初から</button><div class="spacer"></div>
+      <button class="btn pri" data-gact="save">保存する</button></div></div>`;
+}
+async function gRun(){
+  const G=state.g; if(!G||G.busy||!G.imgs.length) return;
+  G.busy=true; G.msg=""; openModal(mdGrade());
+  try{
+    const auth=G.role==="student"&&state.student?{role:"student",sid:state.student.id,spin:String(state.student.pin||"")}:{pin:state.tpin||((mem.meta.config&&mem.meta.config.pin)||"")};
+    const r=await fetch(GRADE_FN,{method:"POST",headers:{"Content-Type":"application/json",apikey:SB_KEY,Authorization:"Bearer "+SB_KEY},
+      body:JSON.stringify(Object.assign(auth,{mode:"read",kind:G.kind,images:G.imgs.map(m=>({media_type:m.media_type,data:m.data}))}))});
+    let j=null; try{ j=await r.json(); }catch(_){}
+    if(!r.ok){ G.msg=`<span class="ng">${gErr(j,r.status)}</span>`; return; }
+    if(!j||!j.record){ G.msg='<span class="ng">数字を読み取れませんでした。点数の部分が明るく、まっすぐ写るように撮り直してください。</span>'; return; }
+    const s=G.role==="student"?state.student:(mem.students[G.sid]||{});
+    const base=gBlank(G.kind,s), R=j.record;
+    base.title=R.title||base.title; base.date=R.date||base.date; base.grade=R.grade||base.grade; base.memo=R.memo||"";
+    if(G.kind==="report"){ SUBJ9.forEach(k=>{ const v=R.subjects&&R.subjects[k]; base.subjects[k]={val:v&&v.val!=null?v.val:(typeof v==="number"||typeof v==="string"?v:"")}; }); }
+    else if(G.kind==="eiken"){ base.level=R.level||""; base.result=R.result||""; base.score=R.score==null?"":R.score; base.max=R.max==null?"":R.max; }
+    else { SUBJ5.forEach(k=>{ const v=(R.subjects&&R.subjects[k])||{}; base.subjects[k]=G.kind==="mock"?{score:v.score==null?"":v.score,dev:v.dev==null?"":v.dev}:{score:v.score==null?"":v.score,avg:v.avg==null?"":v.avg,rank:v.rank==null?"":v.rank}; });
+      if(G.kind==="regular"){ base.rank=R.rank==null?"":R.rank; base.rankOf=R.rankOf==null?"":R.rankOf; } else { base.dev3=R.dev3==null?"":R.dev3; base.dev5=R.dev5==null?"":R.dev5; base.judge=R.judge||""; } }
+    G.rec=base; G.fromPhoto=true; G.step="review";
+  }catch(err){ G.msg=`<span class="ng">通信できませんでした。電波の良い場所で再度お試しください。</span>`; }
+  finally{ G.busy=false; if(state.g===G&&modalHtml) openModal(mdGrade()); }
+}
+const num=v=>{ const n=parseFloat(String(v==null?"":v).replace(/[^\d.\-]/g,"")); return isNaN(n)?null:n; };
+function gTotal(g){ if(g.kind!=="regular"&&g.kind!=="mock") return null; let t=0,n=0; SUBJ5.forEach(k=>{ const v=num(g.subjects&&g.subjects[k]&&g.subjects[k].score); if(v!=null){t+=v;n++;} }); return n?{t,n}:null; }
+function gAvgTotal(g){ let t=0,n=0; SUBJ5.forEach(k=>{ const v=num(g.subjects&&g.subjects[k]&&g.subjects[k].avg); if(v!=null){t+=v;n++;} }); return n?{t,n}:null; }
+function gReportSum(g){ let t=0,n=0; SUBJ9.forEach(k=>{ const v=num(g.subjects&&g.subjects[k]&&g.subjects[k].val); if(v!=null){t+=v;n++;} }); return n?{t,n}:null; }
+async function gSave(){
+  const G=state.g; if(!G||!G.rec) return; gSync();
+  const R=JSON.parse(JSON.stringify(G.rec));
+  if(!R.title||!R.title.trim()){ G.msg='<span class="ng">テスト名を入れてください</span>'; openModal(mdGrade()); return; }
+  // 数値化（空欄は空のまま）
+  const cv=o=>{ Object.keys(o||{}).forEach(k=>{ const v=num(o[k]); o[k]=v==null?"":v; }); };
+  Object.values(R.subjects||{}).forEach(cv); ["rank","rankOf","dev3","dev5","score","max"].forEach(k=>{ if(k in R){ const v=num(R[k]); R[k]=v==null?"":v; } });
+  const sid=G.role==="student"?state.student.id:G.sid;
+  const rec=Object.assign(R,{sid,by:G.role==="student"?"student":"teacher",photo:!!G.fromPhoto,createdAt:Date.now(),checked:G.role!=="student"});
+  const id=G.editId||uid("gr_"); if(G.editId&&mem.grades&&mem.grades[id]) rec.createdAt=mem.grades[id].createdAt||rec.createdAt;
+  await Store.put("grades",id,rec);
+  G.step="done"; G.savedTitle=rec.title; G.imgs=[]; G.fromPhoto=false; G.editId=null; openModal(mdGrade());
+}
+
+/* ---------- 生徒ホームに出す成績カード ---------- */
+function studentGradesBlock(s){
+  const gs=gradesOf(s.id).slice().reverse().slice(0,5);
+  return `<div class="card row gap12" style="align-items:center">
+      <div style="font-size:30px;line-height:1">📊</div>
+      <div class="stack gap6" style="flex:1;min-width:0"><b style="font-size:15.5px">成績を登録する</b>
+        <span class="tiny">テストの個票・通知表・模試を撮るだけ。先生と面談で一緒に見ます</span></div>
+      <button class="btn pri" data-gact="open-st">登録</button></div>
+    ${gs.length?`<div class="stack gap10"><div class="eyebrow">最近の成績</div><div class="card" style="padding:0">
+      ${gs.map(g=>`<div class="listrow"><div class="grow"><b>${esc(g.title)}</b><span class="tiny">${GKNAME[g.kind]||""} ・ ${fmtYM(g.date)}${g.photo?" ・ 📷":""}</span></div>${gSummaryChip(g)}
+        <button class="btn sm ghost" data-gact="edit" data-id="${g.id}">直す</button></div>`).join("")}</div></div>`:""}`;
+}
+function gSummaryChip(g){
+  if(g.kind==="regular"){ const t=gTotal(g); return t?`<span class="heat" style="${heatStyle(Math.min(1,t.t/(t.n*100)))}">${t.t}<small style="font-size:11px"> / ${t.n*100}</small></span>`:`<span class="tiny">—</span>`; }
+  if(g.kind==="mock"){ const d=num(g.dev5)!=null?num(g.dev5):num(g.dev3); return d!=null?`<span class="heat" style="${heatStyle(Math.max(0,Math.min(1,(d-35)/35)))}">偏差値 ${d}</span>`:`<span class="tiny">—</span>`; }
+  if(g.kind==="report"){ const r=gReportSum(g); return r?`<span class="heat" style="${heatStyle(r.t/(r.n*5))}">${r.t}<small style="font-size:11px"> / ${r.n*5}</small></span>`:`<span class="tiny">—</span>`; }
+  return `<span class="pill ${g.result==="合格"?"good":g.result==="不合格"?"crit":""}">${esc([g.level,g.result||(g.score!==""&&g.score!=null?g.score+"点":"")].filter(Boolean).join(" "))||"—"}</span>`;
+}
+
+/* ---------- グラフ（SVG） ---------- */
+function gLineChart(series,opts){
+  // series: [{name,color,marker,points:[{x:label,y}]}]  x は共通ラベル配列 opts.labels
+  const W=opts.w||640, H=opts.h||260, L=44, R=86, T=18, B=40, labels=opts.labels||[];
+  const n=labels.length; if(!n) return `<p class="empty">まだデータがありません。</p>`;
+  let ys=[]; series.forEach(s=>s.points.forEach(p=>{ if(p.y!=null) ys.push(p.y); }));
+  if(!ys.length) return `<p class="empty">まだデータがありません。</p>`;
+  let ymin=opts.ymin!=null?opts.ymin:Math.min.apply(null,ys), ymax=opts.ymax!=null?opts.ymax:Math.max.apply(null,ys);
+  if(opts.ymin==null){ const pad=(ymax-ymin)*0.15||5; ymin=Math.max(opts.floor!=null?opts.floor:-Infinity,Math.floor((ymin-pad)/5)*5); }
+  if(opts.ymax==null){ const pad=(ymax-ymin)*0.15||5; ymax=Math.min(opts.cap!=null?opts.cap:Infinity,Math.ceil((ymax+pad)/5)*5); }
+  if(ymax<=ymin) ymax=ymin+10;
+  const X=i=>L+(n===1?(W-L-R)/2:(W-L-R)*i/(n-1)), Y=v=>T+(H-T-B)*(1-(v-ymin)/(ymax-ymin));
+  const ticks=5, grid=[]; for(let i=0;i<=ticks;i++){ const v=ymin+(ymax-ymin)*i/ticks; grid.push(`<line x1="${L}" x2="${W-R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-width="1"/><text x="${L-8}" y="${(Y(v)+4).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--ink3)" font-family="var(--mono)">${Math.round(v)}</text>`); }
+  const xl=labels.map((l,i)=>`<text x="${X(i).toFixed(1)}" y="${H-B+18}" text-anchor="middle" font-size="11" fill="var(--ink2)">${esc(l)}</text>`).join("");
+  const mark=(x,y,c,m)=>{ const r=4.5; if(m==="square") return `<rect x="${x-r}" y="${y-r}" width="${r*2}" height="${r*2}" fill="${c}" stroke="var(--surface)" stroke-width="2"/>`; if(m==="diamond") return `<rect x="${x-r}" y="${y-r}" width="${r*2}" height="${r*2}" fill="${c}" stroke="var(--surface)" stroke-width="2" transform="rotate(45 ${x} ${y})"/>`; if(m==="triangle") return `<polygon points="${x},${y-r-1} ${x+r+1},${y+r} ${x-r-1},${y+r}" fill="${c}" stroke="var(--surface)" stroke-width="2"/>`; return `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" stroke="var(--surface)" stroke-width="2"/>`; };
+  const used=[]; // 直接ラベルの重なり回避
+  const lines=series.map(s=>{
+    const pts=s.points.map((p,i)=>p.y==null?null:[X(i),Y(p.y)]).filter(Boolean); if(!pts.length) return "";
+    const d=pts.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join(" ");
+    const last=pts[pts.length-1]; let ly=last[1]; while(used.some(u=>Math.abs(u-ly)<13)) ly+=13; used.push(ly);
+    const lastVal=s.points.filter(p=>p.y!=null).slice(-1)[0];
+    return `<g><path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      ${pts.map(p=>mark(p[0],p[1],s.color,s.marker)).join("")}
+      <text x="${W-R+10}" y="${(ly+4).toFixed(1)}" font-size="12" font-weight="700" fill="var(--ink)">${esc(s.name)} <tspan fill="var(--ink2)" font-weight="400" font-family="var(--mono)">${lastVal?fmtNum(lastVal.y):""}</tspan></text></g>`; }).join("");
+  const hover=labels.map((l,i)=>{ const rows=series.map(s=>{ const p=s.points[i]; return p&&p.y!=null?esc(s.name)+" "+fmtNum(p.y):null; }).filter(Boolean); return `<rect x="${(X(i)-(W-L-R)/Math.max(1,n-1)/2).toFixed(1)}" y="${T}" width="${((W-L-R)/Math.max(1,n-1)).toFixed(1)}" height="${H-T-B}" fill="transparent"><title>${esc(l)}\n${rows.join("\n")}</title></rect>`; }).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;max-width:${W}px;font-family:var(--jp)" role="img" aria-label="${esc(opts.aria||"成績の推移")}">${grid.join("")}<line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" stroke="var(--line2)"/>${xl}${lines}${hover}</svg>`;
+}
+const fmtNum=v=>v==null?"":(Math.round(v*10)/10).toString();
+function gBarChart(rows,opts){ // rows: [{label,v}]
+  const W=opts.w||640,H=opts.h||130,L=44,R=86,T=24,B=28; const n=rows.length; if(!n) return "";
+  const max=Math.max(1,Math.max.apply(null,rows.map(r=>r.v))); const bw=Math.min(28,(W-L-R)/n*0.6);
+  const X=i=>L+(n===1?(W-L-R)/2:(W-L-R)*i/(n-1)), Y=v=>T+(H-T-B)*(1-v/max);
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;max-width:${W}px;font-family:var(--jp)" role="img" aria-label="${esc(opts.aria||"")}">
+    <line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" stroke="var(--line2)"/>
+    ${rows.map((r,i)=>`<g><rect x="${(X(i)-bw/2).toFixed(1)}" y="${Y(r.v).toFixed(1)}" width="${bw}" height="${(H-B-Y(r.v)).toFixed(1)}" fill="${opts.color||"var(--accent)"}" rx="2"><title>${esc(r.label)} ${r.v}${esc(opts.unit||"")}</title></rect>
+      ${r.v?`<text x="${X(i).toFixed(1)}" y="${(Y(r.v)-4).toFixed(1)}" text-anchor="middle" font-size="11" fill="var(--ink2)" font-family="var(--mono)">${r.v}</text>`:""}
+      <text x="${X(i).toFixed(1)}" y="${H-B+16}" text-anchor="middle" font-size="11" fill="var(--ink2)">${esc(r.label)}</text></g>`).join("")}
+    </svg>`;
+}
+function gChartsFor(sid,mode){
+  const gs=gradesOf(sid), reg=gs.filter(g=>g.kind==="regular"), mock=gs.filter(g=>g.kind==="mock"), rep=gs.filter(g=>g.kind==="report");
+  let html="";
+  if(reg.length){
+    const labels=reg.map(g=>g.title.replace(/テスト/g,"").trim()||fmtD(g.date));
+    if(mode==="subj"){
+      const series=SUBJ5.map(k=>({name:k,color:SUBJ_COL[k],marker:SUBJ_MARK[k],points:reg.map(g=>({y:num(g.subjects[k]&&g.subjects[k].score)}))})).filter(s=>s.points.some(p=>p.y!=null));
+      html+=`<div class="eyebrow">定期テスト ・ 教科別の点数</div>${gLineChart(series,{labels,ymin:0,ymax:100,aria:"定期テスト 教科別の点数"})}`;
+    }else{
+      const series=[{name:"5教科 合計",color:"var(--accent)",marker:"circle",points:reg.map(g=>{const t=gTotal(g); return {y:t&&t.n===5?t.t:null};})},
+        {name:"学年平均",color:"#8A94A4",marker:"square",points:reg.map(g=>{const t=gAvgTotal(g); return {y:t&&t.n===5?Math.round(t.t):null};})}];
+      html+=`<div class="eyebrow">定期テスト ・ 5教科合計と学年平均</div>${gLineChart(series.filter(s=>s.points.some(p=>p.y!=null)),{labels,floor:0,cap:500,aria:"定期テスト 5教科合計"})}`;
+    }
+  }
+  if(mock.length){
+    const labels=mock.map(g=>g.title.replace(/模試/g,"").trim()||fmtD(g.date));
+    const series=mode==="subj"?SUBJ5.map(k=>({name:k,color:SUBJ_COL[k],marker:SUBJ_MARK[k],points:mock.map(g=>({y:num(g.subjects[k]&&g.subjects[k].dev)}))})).filter(s=>s.points.some(p=>p.y!=null))
+      :[{name:"5教科 偏差値",color:"var(--accent)",marker:"circle",points:mock.map(g=>({y:num(g.dev5)}))},{name:"3教科 偏差値",color:"#1F5FBF",marker:"square",points:mock.map(g=>({y:num(g.dev3)}))}].filter(s=>s.points.some(p=>p.y!=null));
+    html+=`<div class="eyebrow" style="margin-top:14px">模試 ・ 偏差値</div>${gLineChart(series,{labels,floor:30,cap:80,aria:"模試 偏差値"})}`;
+  }
+  if(rep.length){
+    const labels=rep.map(g=>g.title.replace(/通知表/g,"").trim()||fmtD(g.date));
+    html+=`<div class="eyebrow" style="margin-top:14px">通知表 ・ 9教科 合計（45点満点）</div>${gLineChart([{name:"合計",color:"var(--accent)",marker:"circle",points:rep.map(g=>{const r=gReportSum(g); return {y:r?r.t:null};})}],{labels,floor:9,cap:45,aria:"通知表 合計"})}`;
+  }
+  return html||`<p class="empty">まだ成績が登録されていません。生徒のホーム「成績を登録する」から登録できます。</p>`;
+}
+function gTable(gs){
+  if(!gs.length) return "";
+  return `<div class="tablewrap"><table><thead><tr><th>日付</th><th>種類</th><th>テスト名</th>${SUBJ5.map(k=>`<th>${k}</th>`).join("")}<th>合計・結果</th><th></th></tr></thead><tbody>
+    ${gs.slice().reverse().map(g=>`<tr class="${g.checked?"":"gnew"}"><td class="tiny mono">${esc(g.date||"")}</td><td class="tiny">${GKNAME[g.kind]||""}${g.photo?" 📷":""}</td><td><b>${esc(g.title)}</b>${g.memo?`<br><span class="tiny">${esc(g.memo)}</span>`:""}</td>
+      ${SUBJ5.map(k=>{ const v=g.subjects&&g.subjects[k]; if(g.kind==="regular") return `<td class="mono">${v&&v.score!==""&&v.score!=null?v.score:"—"}${v&&v.avg!==""&&v.avg!=null?`<span class="tiny"> (${v.avg})</span>`:""}</td>`; if(g.kind==="mock") return `<td class="mono">${v&&v.dev!==""&&v.dev!=null?v.dev:"—"}</td>`; if(g.kind==="report") return `<td class="mono">${v&&v.val!==""&&v.val!=null?v.val:"—"}</td>`; return `<td class="tiny">—</td>`; }).join("")}
+      <td>${gSummaryChip(g)}${g.kind==="regular"&&g.rank!==""&&g.rank!=null?`<span class="tiny"> ${g.rank}位${g.rankOf?"/"+g.rankOf:""}</span>`:""}${g.kind==="mock"&&g.judge?`<span class="tiny"> ${esc(g.judge)}</span>`:""}</td>
+      <td style="white-space:nowrap"><button class="btn sm ghost" data-gact="t-edit" data-id="${g.id}">直す</button><button class="btn sm ghost danger" data-gact="t-del" data-id="${g.id}">削除</button></td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="tiny">定期テストの ( ) は学年平均。色の薄い行は生徒がアップしてまだ先生が確認していないものです。</p>`;
+}
+
+/* ---------- 講師：生徒詳細の「成績と面談」ブロック ---------- */
+function teacherGradeBlock(sid){
+  const s=mem.students[sid]||{}, gs=gradesOf(sid), ns=notesOf(sid), st30=studyStats(sid,30), st90=studyStats(sid,90), mode=state.gMode||"total";
+  const unchecked=gs.filter(g=>!g.checked).length;
+  const monthly=studyMonthly(sid,6);
+  const talk=state.gTalk&&state.gTalk.sid===sid?state.gTalk:null;
+  return `<div class="card stack gap12" id="gsec">
+    <div class="row" style="flex-wrap:wrap;gap:8px"><h3 style="font-size:16px">成績と面談</h3>
+      ${unchecked?`<span class="pill warn">未確認 ${unchecked}件</span>`:""}
+      <div class="spacer"></div>
+      <div class="tabs" role="tablist" style="margin:0"><button class="tab" role="tab" aria-selected="${mode==="total"}" data-gact="mode" data-k="total">合計</button><button class="tab" role="tab" aria-selected="${mode==="subj"}" data-gact="mode" data-k="subj">教科別</button></div>
+      <button class="btn sm" data-gact="t-add" data-id="${sid}">＋ 成績を登録</button>
+      ${unchecked?`<button class="btn sm" data-gact="t-check" data-id="${sid}">すべて確認済みにする</button>`:""}</div>
+    ${gChartsFor(sid,mode)}
+    <div class="eyebrow" style="margin-top:6px">パブロフのベル ・ 月ごとの解答数（学習量）</div>
+    ${monthly.some(m=>m.n)?gBarChart(monthly.map(m=>({label:(+m.ym.slice(5))+"月",v:m.n})),{name:"解答数",unit:"問",aria:"月ごとの解答数"}):`<p class="tiny">学習量の記録は 2026-12-18 以降の学習から貯まります。</p>`}
+    <div class="statgrid">
+      <div class="stat"><span class="k">直近30日 学習日数</span><span class="v">${st30.days}<small style="font-size:15px">日</small></span><span class="n">${st30.answers}問</span></div>
+      <div class="stat"><span class="k">直近90日 学習日数</span><span class="v">${st90.days}<small style="font-size:15px">日</small></span><span class="n">${st90.answers}問 ・ 正答 ${st90.answers?Math.round(st90.ok/st90.answers*100):0}%</span></div>
+      <div class="stat"><span class="k">記憶済み</span><span class="v">${stateCounts(sid).done}<small style="font-size:15px">語</small></span><span class="n">弱点 ${stateCounts(sid).weak}語</span></div>
+    </div>
+    ${gTable(gs)}
+    <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:4px">
+      <button class="btn sm pri" data-gact="talk" data-id="${sid}" ${talk&&talk.busy?"disabled":""}>${talk&&talk.busy?"AIが考えています…":"AIに面談トークメモを作らせる"}</button>
+      <button class="btn sm" data-gact="print" data-id="${sid}">🖨 面談シートを印刷</button>
+      <button class="btn sm" data-gact="copy" data-id="${sid}">面談用テキストをコピー</button></div>
+    ${talk&&talk.text?`<div class="card stack gap8" style="background:var(--accent-soft);border-color:var(--accent)"><div class="row"><div class="eyebrow">AI 面談トークメモ</div><div class="spacer"></div><button class="btn sm ghost" data-gact="talk-save" data-id="${sid}">面談メモに保存</button></div><div style="white-space:pre-wrap;font-size:14px;line-height:1.7">${esc(talk.text)}</div></div>`:""}
+    ${talk&&talk.err?`<p class="tiny ng">${talk.err}</p>`:""}
+    <div class="eyebrow" style="margin-top:6px">面談メモ</div>
+    <p class="tiny">社員用Claudeで作った面談記録はここに貼り付けておくと、成績・学習量と1画面で見られます。</p>
+    <textarea id="gnote" rows="4" placeholder="例）12/18 母と面談。数学の図形が課題。冬期講習で図形8コマを提案 → 検討中" style="width:100%"></textarea>
+    <div class="row"><div class="spacer"></div><button class="btn sm pri" data-gact="note-save" data-id="${sid}">メモを保存</button></div>
+    ${ns.map(n=>`<div class="row gap10" style="border-top:1px solid var(--line);padding-top:8px;align-items:flex-start"><span class="tiny mono" style="flex:none;padding-top:2px">${new Date(n.at).toLocaleDateString("ja-JP")}${n.ai?" AI":""}</span><div class="grow" style="white-space:pre-wrap;font-size:13.5px;line-height:1.6;flex:1;min-width:0">${esc(n.text)}</div><button class="btn sm ghost danger" data-gact="note-del" data-id="${n.id}">削除</button></div>`).join("")}
+  </div>`;
+}
+function gTextFor(sid){
+  const s=mem.students[sid]||{}, gs=gradesOf(sid), st90=studyStats(sid,90), cc=stateCounts(sid), ns=notesOf(sid).filter(n=>!n.ai).slice(0,5);
+  const L=[`【${s.name||""}】${s.room||""} ${s.grade||""} ${s.school||""}`,"",`■ パブロフのベル（直近90日）：学習 ${st90.days}日 ・ ${st90.answers}問 ・ 正答率 ${st90.answers?Math.round(st90.ok/st90.answers*100):0}% ／ 記憶済み ${cc.done}語 ・ 記憶中 ${cc.learn}語 ・ 弱点 ${cc.weak}語`,"","■ 成績"];
+  gs.forEach(g=>{
+    if(g.kind==="regular"){ const t=gTotal(g), a=gAvgTotal(g); L.push(`・${g.date} ${g.title}：`+SUBJ5.map(k=>{const v=g.subjects[k]||{}; return k+" "+(v.score===""||v.score==null?"—":v.score)+(v.avg!==""&&v.avg!=null?"(平均"+v.avg+")":"");}).join("、")+(t?` ／ 合計 ${t.t}`:"")+(a&&a.n===5?`（学年平均 ${Math.round(a.t)}）`:"")+(g.rank!==""&&g.rank!=null?` ／ ${g.rank}位${g.rankOf?"/"+g.rankOf:""}`:"")+(g.memo?` ／ ${g.memo}`:"")); }
+    else if(g.kind==="mock"){ L.push(`・${g.date} ${g.title}：`+SUBJ5.map(k=>{const v=g.subjects[k]||{}; return k+" 偏差値"+(v.dev===""||v.dev==null?"—":v.dev);}).join("、")+(g.dev5!==""&&g.dev5!=null?` ／ 5教科 ${g.dev5}`:"")+(g.dev3!==""&&g.dev3!=null?` ／ 3教科 ${g.dev3}`:"")+(g.judge?` ／ ${g.judge}`:"")); }
+    else if(g.kind==="report"){ const r=gReportSum(g); L.push(`・${g.date} ${g.title}：`+SUBJ9.map(k=>{const v=g.subjects[k]||{}; return k+" "+(v.val===""||v.val==null?"—":v.val);}).join("、")+(r?` ／ 合計 ${r.t}/${r.n*5}`:"")); }
+    else L.push(`・${g.date} ${g.title}：${[g.level,g.result,g.score!==""&&g.score!=null?g.score+"点"+(g.max?"/"+g.max:""):""].filter(Boolean).join(" ")}`);
+  });
+  if(!gs.length) L.push("（登録なし）");
+  if(ns.length){ L.push("","■ これまでの面談メモ"); ns.forEach(n=>L.push(`・${new Date(n.at).toLocaleDateString("ja-JP")} ${n.text}`)); }
+  return L.join("\n");
+}
+async function gTalk(sid){
+  state.gTalk={sid,busy:true}; render();
+  try{
+    const r=await fetch(GRADE_FN,{method:"POST",headers:{"Content-Type":"application/json",apikey:SB_KEY,Authorization:"Bearer "+SB_KEY},
+      body:JSON.stringify({pin:state.tpin||((mem.meta.config&&mem.meta.config.pin)||""),mode:"talk",text:gTextFor(sid)})});
+    let j=null; try{ j=await r.json(); }catch(_){}
+    if(!r.ok){ state.gTalk={sid,err:gErr(j,r.status)}; return; }
+    state.gTalk={sid,text:String(j&&j.text||"").trim()||"（生成結果が空でした）"};
+  }catch(e){ state.gTalk={sid,err:"通信できませんでした。"}; }
+  finally{ render(); const el=document.getElementById("gsec"); if(el) el.scrollIntoView({block:"nearest"}); }
+}
+function gPrint(sid){
+  const s=mem.students[sid]||{}, gs=gradesOf(sid), st90=studyStats(sid,90), cc=stateCounts(sid), ns=notesOf(sid), talk=state.gTalk&&state.gTalk.sid===sid&&state.gTalk.text?state.gTalk.text:"";
+  const monthly=studyMonthly(sid,6);
+  const css=`body{font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif;color:#141920;margin:0;padding:18mm 16mm;font-size:12.5px;line-height:1.6;--ink:#141920;--ink2:#5A6474;--ink3:#8A94A4;--line:#E3E4E6;--line2:#CCCCCC;--surface:#fff;--accent:#C30D23;--jp:inherit;--mono:ui-monospace,Menlo,monospace}
+    h1{font-size:20px;margin:0 0 2px;border-bottom:3px solid #C30D23;padding-bottom:6px}h2{font-size:13px;color:#C30D23;margin:16px 0 6px;letter-spacing:.06em}
+    table{border-collapse:collapse;width:100%;font-size:11.5px}th,td{border:1px solid #CCCCCC;padding:4px 6px;text-align:center}th{background:#F4F5F6}td:first-child,td:nth-child(2){text-align:left}
+    .meta{color:#5A6474;font-size:12px;margin-bottom:8px}.box{border:1px solid #CCCCCC;padding:8px 10px;min-height:60px;white-space:pre-wrap}.row{display:flex;gap:16px}.row>div{flex:1}
+    .stat{display:flex;gap:18px;font-size:12px}.stat b{font-size:18px}.empty{color:#8A94A4}@media print{body{padding:12mm 12mm}}`;
+  const chart=gChartsFor(sid,"subj").replace(/class="eyebrow"[^>]*>/g,'style="font-size:11px;color:#C30D23;font-weight:700;margin:8px 0 2px">').replace(/<div class="eyebrow"/g,'<div');
+  const bar=monthly.some(m=>m.n)?gBarChart(monthly.map(m=>({label:(+m.ym.slice(5))+"月",v:m.n})),{name:"解答数",unit:"問",color:"#C30D23"}):"";
+  const h=`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>面談シート ${esc(s.name||"")}</title><style>${css}</style></head><body>
+    <h1>面談シート　${esc(s.name||"")} さん</h1>
+    <div class="meta">${esc(s.room||"")} ／ ${esc(s.grade||"")} ${esc(s.school||"")} ／ 作成日 ${new Date().toLocaleDateString("ja-JP")} ／ 学習塾PAVLOV</div>
+    <h2>成績の推移</h2>${chart}
+    <h2>成績一覧</h2>
+    ${gs.length?`<table><thead><tr><th>日付</th><th>テスト</th>${SUBJ5.map(k=>`<th>${k}</th>`).join("")}<th>合計・結果</th></tr></thead><tbody>
+      ${gs.map(g=>`<tr><td>${esc(g.date||"")}</td><td>${esc(g.title)}<span style="color:#8A94A4;font-size:10px"> ${GKNAME[g.kind]}</span></td>
+        ${SUBJ5.map(k=>{const v=g.subjects&&g.subjects[k]||{}; if(g.kind==="regular") return `<td>${v.score===""||v.score==null?"—":v.score}${v.avg!==""&&v.avg!=null?`<span style="color:#8A94A4;font-size:10px"> (${v.avg})</span>`:""}</td>`; if(g.kind==="mock") return `<td>${v.dev===""||v.dev==null?"—":v.dev}</td>`; if(g.kind==="report") return `<td>${v.val===""||v.val==null?"—":v.val}</td>`; return "<td>—</td>";}).join("")}
+        <td>${g.kind==="regular"?(gTotal(g)?gTotal(g).t+(g.rank!==""&&g.rank!=null?" ／ "+g.rank+"位":""):"—"):g.kind==="mock"?[g.dev5!==""&&g.dev5!=null?"5教科 "+g.dev5:"",g.dev3!==""&&g.dev3!=null?"3教科 "+g.dev3:"",g.judge].filter(Boolean).join(" ／ ")||"—":g.kind==="report"?(gReportSum(g)?gReportSum(g).t+"/"+gReportSum(g).n*5:"—"):esc([g.level,g.result,g.score!==""&&g.score!=null?g.score+"点":""].filter(Boolean).join(" "))}</td></tr>`).join("")}
+      </tbody></table>`:`<p class="empty">登録なし</p>`}
+    <h2>パブロフのベル（英単語）の学習量</h2>
+    <div class="stat"><div>直近90日 学習日数 <b>${st90.days}</b>日</div><div>解答数 <b>${st90.answers}</b>問</div><div>正答率 <b>${st90.answers?Math.round(st90.ok/st90.answers*100):0}</b>%</div><div>記憶済み <b>${cc.done}</b>語 ／ 弱点 <b>${cc.weak}</b>語</div></div>
+    ${bar}
+    <h2>面談メモ</h2><div class="box">${esc(talk||(ns[0]&&ns[0].text)||"")}</div>
+    <h2>次回までの約束</h2><div class="box" style="min-height:70px"></div>
+    <scr`+`ipt>setTimeout(function(){window.print();},400);<\/script></body></html>`;
+  const w=window.open("","_blank"); if(!w){ toast("ポップアップがブロックされました。許可してください"); return; }
+  w.document.open(); w.document.write(h); w.document.close();
+}
+
+/* ---------- 講師：成績タブ（全生徒の新着） ---------- */
+function tabGrades(){
+  const all=Object.entries(mem.grades||{}).map(([id,g])=>Object.assign({id},g)).filter(g=>!g.deleted).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  const rooms=[...new Set(students().map(s=>s.room).filter(Boolean))].sort();
+  const room=state.gRoom||"";
+  const rows=all.filter(g=>{ const s=mem.students[g.sid]; return s&&(!room||s.room===room); }).slice(0,60);
+  const unchecked=all.filter(g=>!g.checked&&mem.students[g.sid]).length;
+  const withG=new Set(all.map(g=>g.sid)).size;
+  return `<div class="stack gap14">
+    <div class="statgrid">
+      <div class="stat"><span class="k">未確認の成績</span><span class="v">${unchecked}</span><span class="n">件（生徒がアップ）</span></div>
+      <div class="stat"><span class="k">成績が登録されている生徒</span><span class="v">${withG}</span><span class="n">/ ${students().length} 名</span></div>
+      <div class="stat"><span class="k">登録総数</span><span class="v">${all.length}</span><span class="n">件</span></div>
+    </div>
+    <div class="row" style="flex-wrap:wrap;gap:8px"><h2 style="font-size:17px">成績の新着</h2><div class="spacer"></div>
+      <select id="groom" data-gact="room">${["<option value=''>すべての教室</option>"].concat(rooms.map(r=>`<option value="${esc(r)}" ${room===r?"selected":""}>${esc(r)}</option>`)).join("")}</select></div>
+    <div class="card" style="padding:0">${rows.length?rows.map(g=>{const s=mem.students[g.sid];
+      return `<div class="listrow ${g.checked?"":"gnew"}"><div class="grow"><b>${esc(s.name)}</b> <span class="tiny">${esc(s.room||"")} ${esc(s.grade||"")}</span><br><span class="tiny">${esc(g.title)} ・ ${GKNAME[g.kind]} ・ ${esc(g.date||"")}${g.by==="student"?" ・ 生徒がアップ":""}${g.photo?" 📷":""}</span></div>
+        ${gSummaryChip(g)}<button class="btn sm ${g.checked?"ghost":""}" data-gact="goto" data-id="${g.sid}">生徒を見る</button></div>`;}).join(""):`<p class="empty">まだ成績の登録がありません。</p>`}</div>
+    <div class="card stack gap8"><div class="eyebrow">使い方</div>
+      <p class="muted"><b>1.</b> 生徒がホームの「成績を登録する」から個票・通知表を撮影 → AIが読み取り → 本人が確認して保存<br>
+      <b>2.</b> ここに新着が出る（色の薄い行＝未確認）。「生徒を見る」で推移グラフ・学習量・面談メモを確認<br>
+      <b>3.</b> 面談前に「AIに面談トークメモを作らせる」→「面談シートを印刷」。社員用Claudeを使う場合は「面談用テキストをコピー」して貼る</p></div>
+  </div>`;
+}
+
+/* ---------- イベント ---------- */
+document.addEventListener("click",async e=>{
+  const t=e.target.closest("[data-gact]"); if(!t) return;
+  const act=t.dataset.gact, id=t.dataset.id, k=t.dataset.k;
+  try{
+  switch(act){
+    case "open-st": state.g=gNew("student"); openModal(mdGrade()); break;
+    case "kind": state.g.kind=k; openModal(mdGrade()); break;
+    case "photo": state.g.step="photo"; state.g.imgs=[]; state.g.msg=""; openModal(mdGrade()); break;
+    case "back-kind": state.g.step="kind"; state.g.rec=null; state.g.fromPhoto=false; state.g.editId=null; openModal(mdGrade()); break;
+    case "manual":{ const G=state.g; const s=G.role==="student"?state.student:(mem.students[G.sid]||{}); G.rec=gBlank(G.kind,s); G.fromPhoto=false; G.step="review"; openModal(mdGrade()); break; }
+    case "delimg": state.g.imgs.splice(+t.dataset.i,1); openModal(mdGrade()); break;
+    case "run": await gRun(); break;
+    case "save": await gSave(); break;
+    case "again": state.g=gNew(state.g.role); state.g.sid=state.g.sid; openModal(mdGrade()); break;
+    case "edit": case "t-edit":{ const g=mem.grades&&mem.grades[id]; if(!g) break;
+      if(act==="edit"&&(!state.student||g.sid!==state.student.id)) break;
+      state.g=gNew(act==="edit"?"student":"teacher"); state.g.sid=g.sid; state.g.kind=g.kind; state.g.rec=JSON.parse(JSON.stringify(g)); state.g.editId=id; state.g.step="review"; openModal(mdGrade()); break; }
+    case "t-add": state.g=gNew("teacher"); state.g.sid=id; openModal(mdGrade()); break;
+    case "t-del":{ const g=mem.grades&&mem.grades[id]; if(!g) break; if(!confirm("この成績を削除しますか？\n"+g.title)) break; await Store.del("grades",id); toast("削除しました"); render(); break; }
+    case "t-check":{ for(const g of gradesOf(id)){ if(!g.checked){ const o=Object.assign({},mem.grades[g.id],{checked:true}); await Store.put("grades",g.id,o); } } render(); break; }
+    case "goto": state.teacherTab="students"; state.detail=id; render(); window.scrollTo(0,0); break;
+    case "mode": state.gMode=k; render(); break;
+    case "talk": await gTalk(id); break;
+    case "talk-save":{ const T=state.gTalk; if(!T||!T.text) break; await Store.put("notes",uid("nt_"),{sid:id,at:Date.now(),text:T.text,ai:true}); toast("面談メモに保存しました"); render(); break; }
+    case "note-save":{ const el=document.getElementById("gnote"); const v=el?el.value.trim():""; if(!v){ toast("メモが空です"); break; } await Store.put("notes",uid("nt_"),{sid:id,at:Date.now(),text:v}); toast("保存しました"); render(); break; }
+    case "note-del":{ if(!confirm("このメモを削除しますか？")) break; await Store.del("notes",id); render(); break; }
+    case "print": gPrint(id); break;
+    case "copy":{ const txt=gTextFor(id); try{ await navigator.clipboard.writeText(txt); toast("コピーしました。社員用Claudeに貼り付けてください"); }catch(_){ prompt("コピーしてください",txt); } break; }
+  }
+  }catch(err){ showErr(err&&(err.stack||err.message)||err); }
+});
+document.addEventListener("change",async e=>{
+  if(e.target&&e.target.id==="gfile"){
+    const G=state.g; if(!G) return;
+    const files=[...(e.target.files||[])].slice(0,2-G.imgs.length); G.msg="";
+    for(const f of files){ try{ G.imgs.push(await shrinkImage(f,1800)); }catch(err){ G.msg='<span class="ng">'+esc(err.message||err)+'</span>'; } }
+    openModal(mdGrade()); return;
+  }
+  if(e.target&&e.target.id==="groom"){ state.gRoom=e.target.value; render(); }
+});
+
 /* =========================================================
    イベント
    ========================================================= */
@@ -3843,7 +4269,7 @@ function startPolling(){
 }
 
 /* ---------- 自動更新：公開中の版（version.json）と違えば読み込み直す ---------- */
-const APP_VER="2026-11-26a";
+const APP_VER="2026-12-18a";
 let verBusy=false;
 function verReload(v){
   try{ if(sessionStorage.getItem("verTried")===v){ verBar(v); return; } sessionStorage.setItem("verTried",v); }catch(e){}
