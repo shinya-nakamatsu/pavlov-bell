@@ -4398,7 +4398,7 @@ function startPolling(){
 }
 
 /* ---------- 自動更新：公開中の版（version.json）と違えば読み込み直す ---------- */
-const APP_VER="2026-12-20b";
+const APP_VER="2026-12-22a";
 let verBusy=false;
 function verReload(v){
   try{ if(sessionStorage.getItem("verTried")===v){ verBar(v); return; } sessionStorage.setItem("verTried",v); }catch(e){}
@@ -4428,6 +4428,9 @@ setInterval(checkVersion,3*60*1000);
 (async function boot(){
   checkVersion();
   loadLocal();
+  try{ const q=new URLSearchParams(location.search);
+    if(q.get("signup")!==null&&!rememberedId()){ state.loginTab="signup"; state.signup={room:q.get("room")||""}; }
+  }catch(e){}
   initTTS();
   document.addEventListener("pointerdown",warmTTS,{once:true});
   render();
